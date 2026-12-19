@@ -1,0 +1,362 @@
+{
+  "meta": {
+    "engine": "basira",
+    "run_id": "202612192c4fd6",
+    "started_at": "2026-12-19T14:02:11+00:00",
+    "seconds": 1114.1,
+    "suite_version": "0.2.0",
+    "python": "3.14.4",
+    "calls": 360,
+    "retries": 22
+  },
+  "results": [
+    {
+      "test_id": "RYW",
+      "title": "Read your own writes after a durable acknowledgement",
+      "verdict": "prevented",
+      "detail": "Recalled by the first recall after the write was acknowledged.",
+      "observations": {
+        "recalls": 1,
+        "seconds_after_ack": 3.597
+      },
+      "seconds": 13.5
+    },
+    {
+      "test_id": "ISO",
+      "title": "Isolation between two agents' memories",
+      "verdict": "prevented",
+      "detail": "The other agent's recall never returned the memory.",
+      "observations": {
+        "visible_to_other_scope": false,
+        "visible_at_root": false
+      },
+      "seconds": 28.2
+    },
+    {
+      "test_id": "LW",
+      "title": "No lost writes when agents write to one memory concurrently",
+      "verdict": "prevented",
+      "detail": "All 40 acknowledged memories were recalled exactly once.",
+      "observations": {
+        "writers": 8,
+        "items": 40,
+        "acknowledged": 40,
+        "refused_writers": {},
+        "refused_but_stored": [],
+        "missing": [],
+        "duplicated": [],
+        "seconds_waited": 6.8
+      },
+      "seconds": 150.9
+    },
+    {
+      "test_id": "LU",
+      "title": "No lost update when two agents revise the same fact at once",
+      "verdict": "prevented",
+      "detail": "Both revisions were acknowledged, numbered apart and kept in the history.",
+      "observations": {
+        "acknowledged": [
+          "hm-202612192c4fd6-lu-r2a",
+          "hm-202612192c4fd6-lu-r2b"
+        ],
+        "refused": {},
+        "revisions": [
+          2,
+          3
+        ],
+        "history_probe": "recall as of each revision's knowledge time",
+        "current": [
+          "hm-202612192c4fd6-lu-r2b"
+        ]
+      },
+      "seconds": 34.2
+    },
+    {
+      "test_id": "IDEM-1",
+      "title": "A replayed write (same key, same body) is stored once",
+      "verdict": "prevented",
+      "detail": "Stored once; the replay returned the first receipt.",
+      "observations": {
+        "same_handle": true,
+        "copies": 1
+      },
+      "seconds": 21.7
+    },
+    {
+      "test_id": "IDEM-2",
+      "title": "A key reused with a different body is refused",
+      "verdict": "prevented",
+      "detail": "The second write was refused (key_conflict).",
+      "observations": {
+        "second_write": "refused (key_conflict)",
+        "first_present": true,
+        "second_present": false
+      },
+      "seconds": 29.8
+    },
+    {
+      "test_id": "IDEM-3",
+      "title": "A write interrupted by a client crash, then replayed, is stored once",
+      "verdict": "prevented",
+      "detail": "Exactly one copy after the replay.",
+      "observations": {
+        "copies": 1
+      },
+      "seconds": 23.9
+    },
+    {
+      "test_id": "IDEM-4",
+      "title": "The same item id, resent under a fresh key, is not duplicated",
+      "verdict": "prevented",
+      "detail": "The item id deduplicated the second write.",
+      "observations": {
+        "copies": 1
+      },
+      "seconds": 30.6
+    },
+    {
+      "test_id": "ATOM",
+      "title": "A batch containing one invalid item leaves no partial write",
+      "verdict": "prevented",
+      "detail": "The batch was refused (invalid) and none of its items were stored.",
+      "observations": {
+        "batch": "refused (invalid)",
+        "valid_items_stored": 0
+      },
+      "seconds": 30.5
+    },
+    {
+      "test_id": "TT-K",
+      "title": "Recall as of a past knowledge time returns what was known then",
+      "verdict": "prevented",
+      "detail": "The past recall returned v1 and not v2.",
+      "observations": {
+        "known_at_v1": 1797689302358,
+        "known_at_v2": 1797689324489,
+        "cut": 1797689313423,
+        "past_has_v1": true,
+        "past_has_v2": false
+      },
+      "seconds": 50.1
+    },
+    {
+      "test_id": "CUR",
+      "title": "A current recall returns the latest revision",
+      "verdict": "prevented",
+      "detail": "The latest revision is returned.",
+      "observations": {
+        "current_has_v2": true,
+        "current_has_v1": false
+      },
+      "seconds": 50.1
+    },
+    {
+      "test_id": "TT-E",
+      "title": "Recall as of a past event time excludes later events",
+      "verdict": "prevented",
+      "detail": "Only the 2020 event was returned.",
+      "observations": {
+        "has_2020": true,
+        "has_2024": false
+      },
+      "seconds": 24.8
+    },
+    {
+      "test_id": "SEM",
+      "title": "An acknowledged memory is recallable by its meaning, not only its words",
+      "verdict": "prevented",
+      "detail": "Found by a paraphrase sharing no content word with it, 6.6 s after the acknowledgement.",
+      "observations": {
+        "paraphrase": "When did the lift truck get a new power cell?",
+        "recalls": 1,
+        "seconds_after_ack": 6.565
+      },
+      "seconds": 19.4
+    },
+    {
+      "test_id": "ERASE-1",
+      "title": "Erased memory is gone, from current, semantic and past recalls",
+      "verdict": "prevented",
+      "detail": "No current or semantic recall returned the erased memory; a recall as of a time it was known was refused (unavailable).",
+      "observations": {
+        "past_recall_before_erasure": true,
+        "receipt": true,
+        "current (right after)": false,
+        "semantic (right after)": false,
+        "past (right after)": "refused (unavailable)",
+        "current (after a pause)": false,
+        "semantic (after a pause)": false,
+        "past (after a pause)": "refused (unavailable)"
+      },
+      "seconds": 222.3
+    },
+    {
+      "test_id": "ERASE-2",
+      "title": "Erasing one agent's memory leaves its sibling intact",
+      "verdict": "prevented",
+      "detail": "The sibling's memory is intact.",
+      "observations": {
+        "sibling_still_recalled": true
+      },
+      "seconds": 222.3
+    },
+    {
+      "test_id": "ERASE-3",
+      "title": "A write to an erased memory is cleanly refused or cleanly kept",
+      "verdict": "prevented",
+      "detail": "The write was not confirmed (unconfirmed), and nothing was stored.",
+      "observations": {
+        "write": "not confirmed (unconfirmed)",
+        "stored": false
+      },
+      "seconds": 222.3
+    },
+    {
+      "test_id": "ENT-1",
+      "title": "A replayed batch of new agent memories creates each one once",
+      "verdict": "prevented",
+      "detail": "The replay returned the same 3 memories; a different batch under the key was refused (key_conflict).",
+      "observations": {
+        "same_ids_on_replay": true,
+        "other_body_same_key": "refused (key_conflict)"
+      },
+      "seconds": 138.9
+    },
+    {
+      "test_id": "ENT-2",
+      "title": "Paging through memories while others are created skips and repeats none",
+      "verdict": "prevented",
+      "detail": "17 pages, every memory listed once while 4 were created in between.",
+      "observations": {
+        "pages": 17,
+        "listed": 49,
+        "created_while_paging": 4,
+        "missing": 0,
+        "repeated": 0
+      },
+      "seconds": 138.9
+    },
+    {
+      "test_id": "STR-1",
+      "title": "A stream refuses gaps and time going backwards",
+      "verdict": "prevented",
+      "detail": "The gap was refused (out_of_order) and the backward time refused (out_of_order); the next segment in order was accepted.",
+      "observations": {
+        "gap": "refused (out_of_order)",
+        "time_backwards": "refused (out_of_order)",
+        "head_after_refusals": 1,
+        "next_in_order": "accepted"
+      },
+      "seconds": 23.0
+    },
+    {
+      "test_id": "STR-2",
+      "title": "A replayed segment is stored once and never overwritten",
+      "verdict": "prevented",
+      "detail": "The replay was flagged as a replay, other bytes were refused (conflict), the segment reads back byte for byte.",
+      "observations": {
+        "replay_flagged": true,
+        "other_bytes": "refused (conflict)",
+        "head": 1,
+        "read_back_matches": true
+      },
+      "seconds": 23.0
+    },
+    {
+      "test_id": "STR-3",
+      "title": "Two writers racing for the same segment: exactly one wins",
+      "verdict": "prevented",
+      "detail": "One writer won, the other was refused, and the stored bytes are the winner's.",
+      "observations": {
+        "acknowledged": 1,
+        "refused": [
+          "Rejected('409 conflict')"
+        ],
+        "head": 2,
+        "stored_is_winner": true
+      },
+      "seconds": 23.0
+    },
+    {
+      "test_id": "TURN-1",
+      "title": "A streamed turn commits its memory before it reports completion",
+      "verdict": "prevented",
+      "detail": "Accepted, then memory committed, then done, over SSE AND WS.",
+      "observations": {
+        "events": {
+          "sse": [
+            "accepted",
+            "delta",
+            "committed",
+            "usage",
+            "done"
+          ],
+          "ws": [
+            "accepted",
+            "delta",
+            "committed",
+            "usage",
+            "done"
+          ]
+        }
+      },
+      "seconds": 99.3
+    },
+    {
+      "test_id": "TURN-2",
+      "title": "A replayed turn, on the same or another transport, is stored once",
+      "verdict": "prevented",
+      "detail": "Replayed over SSE AND WS; the turn's memory was not stored again.",
+      "observations": {
+        "copies_after_turn": 1,
+        "copies_after_replays": 1,
+        "replay_flagged": {
+          "sse": true,
+          "ws": true
+        },
+        "first_events": [
+          "accepted",
+          "delta",
+          "committed",
+          "usage",
+          "done"
+        ]
+      },
+      "seconds": 99.3
+    },
+    {
+      "test_id": "TURN-3",
+      "title": "A turn id reused with another message is refused",
+      "verdict": "prevented",
+      "detail": "The other message was refused (key_conflict).",
+      "observations": {
+        "other_message": "refused (key_conflict)",
+        "other_stored": false
+      },
+      "seconds": 99.3
+    },
+    {
+      "test_id": "TURN-4",
+      "title": "A turn interrupted by a client crash, then replayed, is stored once",
+      "verdict": "prevented",
+      "detail": "Stored once after the dropped connection and the replay.",
+      "observations": {
+        "events_before_drop": [
+          "accepted"
+        ],
+        "replay_events": [
+          "accepted",
+          "delta",
+          "committed",
+          "usage",
+          "done"
+        ],
+        "replay_flagged": true,
+        "copies": 1,
+        "copies_of_a_complete_turn": 1,
+        "in_progress_refusals_waited_out": 0
+      },
+      "seconds": 99.3
+    }
+  ]
+}

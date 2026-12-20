@@ -433,7 +433,7 @@ def interrupted_write(ctx: Context) -> Result:
             replay = ctx.write_durable(scope, items, op_key=key)
             break
         except Rejected as exc:
-            if exc.code != "operation_in_progress":
+            if "progress" not in exc.code:
                 raise
             time.sleep(ctx.poll)
     if replay is None:

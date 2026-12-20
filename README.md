@@ -9,15 +9,15 @@ project applies the same method to a newer kind of database: the memory an
 AI agent writes to and recalls from.
 
 Agents write concurrently, retry after timeouts, crash mid-request, revise
-facts, ask what they knew last Tuesday, erase what they were told to forget
-and stream turns over HTTP or WebSocket. Each of these situations has an
+facts, ask what they knew last Tuesday, erase what they were told to forget,
+stream turns over HTTP or WebSocket and read in parallel while others write. Each of these situations has an
 anomaly that a memory engine either prevents or lets through. Quality
 benchmarks (LongMemEval, LoCoMo...) measure how well an engine recalls. This
 suite checks whether what it recalls can be trusted.
 
 ## The tests
 
-25 tests, grouped by what an agent relies on.
+28 tests, grouped by what an agent relies on.
 
 | Test | Guarantee checked | Anomaly when it fails |
 |---|---|---|
@@ -55,6 +55,10 @@ suite checks whether what it recalls can be trusted.
 | TURN-2 | A replayed turn, on the same or another transport, is stored once | Duplicate turn |
 | TURN-3 | A turn id reused with another message is refused | Silent overwrite |
 | TURN-4 | A turn interrupted by a client crash, then replayed, is stored once | Lost or duplicated turn |
+| **Parallel reads** | | |
+| PAR-1 | Ten identical recalls fired at the same instant on a settled memory all return the full evidence | Silent degradation under load |
+| PAR-2 | Recalls running while agents write in parallel never miss a write acknowledged before they started, and never lose an item they showed | Stale or flickering read |
+| PAR-3 | Different kinds of reads fired at once (current, by meaning, as of a past event or knowledge time, stream reads) answer as each does alone | Interference between reads |
 
 Each test reports one of four verdicts:
 
@@ -79,14 +83,16 @@ the first recall.
 
 A test that cannot see the fault it was written for proves nothing. The
 `selfcheck/` folder runs every scenario against an in-process reference
-engine that keeps all guarantees (25 × prevented). It then runs them against
-22 broken variants, each with one deliberate fault. Among them:
+engine that keeps all guarantees (28 × prevented). It then runs them against
+25 broken variants, each with one deliberate fault. Among them:
 - stale reads, leaky scopes and racy writes;
 - partial writes under load, and duplicates on replay;
 - recall by words only, and erasure kept in history or spread to siblings;
 - streams that accept gaps or overwrite segments;
 - turns that report completion before committing, or lose a turn when the
-  client drops.
+  client drops;
+- recalls that return half their evidence under load, items that vanish
+  while others write, and time cuts ignored when two recalls cross.
 
 Each variant must turn **exactly** its target tests into anomalies, and
 nothing else. A last variant refuses writes under load but stays correct when
@@ -111,11 +117,12 @@ python -m venv .venv && .venv/bin/pip install httpx websockets pytest
 | ENT-1, ENT-2 | prevented × 2 |
 | STR-1, STR-2, STR-3 | prevented × 3 |
 | TURN-1, TURN-2, TURN-3, TURN-4 | prevented × 4 |
+| PAR-1, PAR-2, PAR-3 | prevented × 3 |
 
-Basira, run `202612192c4fd6` (19 December 2026, 1,114 s, 360 HTTP calls, 22
-transient refusals replayed under the same key):
+Basira, run `2026122062d122` (20 December 2026, 28 tests in one run, 1,457 s,
+485 HTTP calls, 27 transient refusals replayed under the same key):
 
-- **Visibility**: a durable write was recalled by the first recall, 3.6 s
+- **Visibility**: a durable write was recalled by the first recall, 5.2 s
   after its acknowledgement.
 - **Concurrent writes**: 8 agents wrote 5 memories each at once. All 40 were
   acknowledged and each was recalled exactly once.
@@ -128,11 +135,16 @@ transient refusals replayed under the same key):
 - **Time**: recall as of a past knowledge time or event time returned what was
   known, or true, at that time.
 - **Recall by meaning**: a paraphrase with no shared content word found the
-  memory 6.6 s after its acknowledgement.
+  memory 2.2 s after its acknowledgement.
 - **Erasure**: no current or semantic recall returned erased memory. A recall
   as of a time before the erasure was refused. The sibling memory was intact.
 - **Streams**: gaps and backward clocks were refused. Segments read back byte
   for byte. Of two racing writers, one won and the other was refused.
+- **Parallel reads**: ten recalls fired at once all returned the full
+  evidence, in 11.1 s for all ten against 4.4 s for one alone. Twenty recalls
+  running alongside 16 parallel writes never missed an acknowledged write and
+  never lost an item they had shown. Six kinds of reads fired together gave
+  the same answers as alone, in 8.0 s against 21.4 s one after another.
 
 The raw result, with what each test observed, is in [`results/`](results/).
 Refusals are reported by what they mean for a client (`key_conflict`,

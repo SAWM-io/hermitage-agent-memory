@@ -514,6 +514,74 @@ class TurnLostOnCut(ReferenceMemory):
         return TurnTrace(["accepted"], False)
 
 
+class _InFlight(ReferenceMemory):
+    """Counts recalls and writes in progress; each takes a little time, so
+    parallel calls really overlap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._flight = {"recall": 0, "write": 0}
+        self._flight_lock = threading.Lock()
+
+    def _enter(self, kind):
+        with self._flight_lock:
+            self._flight[kind] += 1
+            return dict(self._flight)
+
+    def _leave(self, kind):
+        with self._flight_lock:
+            self._flight[kind] -= 1
+
+
+class DegradedUnderLoad(_InFlight):
+    """Beyond 7 recalls at once, a recall returns half its evidence, without an error."""
+    name = "fault:degraded-under-load"
+
+    def recall(self, scope, query, *, limit, **cuts):
+        busy = self._enter("recall")
+        try:
+            time.sleep(0.05)
+            texts = super().recall(scope, query, limit=limit, **cuts)
+            return texts[: len(texts) // 2] if busy["recall"] > 7 else texts
+        finally:
+            self._leave("recall")
+
+
+class FlickerDuringWrites(_InFlight):
+    """While a write is in progress, recalls drop the oldest item of the scope."""
+    name = "fault:flicker-during-writes"
+
+    def write(self, scope, items, *, op_key=None):
+        self._enter("write")
+        try:
+            time.sleep(0.05)
+            return super().write(scope, items, op_key=op_key)
+        finally:
+            self._leave("write")
+
+    def recall(self, scope, query, *, limit, **cuts):
+        texts = super().recall(scope, query, limit=limit, **cuts)
+        with self._flight_lock:
+            writing = self._flight["write"] > 0
+        return texts[1:] if writing else texts
+
+
+class CrossTalkCuts(_InFlight):
+    """A recall with a time cut ignores it when another recall runs at the same time."""
+    name = "fault:cross-talk-cuts"
+
+    def recall(self, scope, query, *, limit, as_of_knowledge_ms=None, as_of_event_ms=None):
+        busy = self._enter("recall")
+        try:
+            time.sleep(0.05)
+            if busy["recall"] > 1:
+                as_of_knowledge_ms = as_of_event_ms = None
+            return super().recall(scope, query, limit=limit, as_of_knowledge_ms=as_of_knowledge_ms,
+                                  as_of_event_ms=as_of_event_ms)
+        finally:
+            self._leave("recall")
+
+
 class FlakyUnderLoad(ReferenceMemory):
     """Not a fault: refuses a write that overlaps another one with a server
     error, after storing part of it. A replay with the same key completes it
@@ -568,9 +636,11 @@ class DuplicateOnReplay(FlakyUnderLoad):
 
 # Variant -> the test ids it must turn into "anomaly".
 FAULTS = {
-    StaleReads: {"RYW"},
+    # Recalls that start after an acknowledgement also miss young writes.
+    StaleReads: {"RYW", "PAR-2"},
     LeakyScopes: {"ISO"},
-    RacyWrites: {"LW"},
+    # Overwritten writes also vanish from the recalls that run alongside them.
+    RacyWrites: {"LW", "PAR-2"},
     LastWriterWins: {"LU"},
     NoReplayProtection: {"IDEM-1", "IDEM-2", "IDEM-3", "IDEM-4"},
     # Scope batches use the same keys: a body-blind key accepts another batch.
@@ -594,6 +664,9 @@ FAULTS = {
     TurnLostOnCut: {"TURN-4"},
     DuplicateOnReplay: {"LW"},
     PartialUnderLoad: {"LW"},
+    DegradedUnderLoad: {"PAR-1"},
+    FlickerDuringWrites: {"PAR-2"},
+    CrossTalkCuts: {"PAR-3"},
 }
 
 # Variants that keep every guarantee in their own way: all must be prevented.

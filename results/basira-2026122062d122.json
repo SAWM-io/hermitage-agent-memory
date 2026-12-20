@@ -1,13 +1,13 @@
 {
   "meta": {
     "engine": "basira",
-    "run_id": "202612192c4fd6",
-    "started_at": "2026-12-19T14:02:11+00:00",
-    "seconds": 1114.1,
+    "run_id": "2026122062d122",
+    "started_at": "2026-12-20T23:01:31+00:00",
+    "seconds": 1456.9,
     "suite_version": "0.2.0",
     "python": "3.14.4",
-    "calls": 360,
-    "retries": 22
+    "calls": 485,
+    "retries": 27
   },
   "results": [
     {
@@ -17,9 +17,9 @@
       "detail": "Recalled by the first recall after the write was acknowledged.",
       "observations": {
         "recalls": 1,
-        "seconds_after_ack": 3.597
+        "seconds_after_ack": 5.197
       },
-      "seconds": 13.5
+      "seconds": 25.8
     },
     {
       "test_id": "ISO",
@@ -30,7 +30,7 @@
         "visible_to_other_scope": false,
         "visible_at_root": false
       },
-      "seconds": 28.2
+      "seconds": 26.2
     },
     {
       "test_id": "LW",
@@ -45,9 +45,9 @@
         "refused_but_stored": [],
         "missing": [],
         "duplicated": [],
-        "seconds_waited": 6.8
+        "seconds_waited": 11.2
       },
-      "seconds": 150.9
+      "seconds": 125.3
     },
     {
       "test_id": "LU",
@@ -56,20 +56,20 @@
       "detail": "Both revisions were acknowledged, numbered apart and kept in the history.",
       "observations": {
         "acknowledged": [
-          "hm-202612192c4fd6-lu-r2a",
-          "hm-202612192c4fd6-lu-r2b"
+          "hm-2026122062d122-lu-r2a",
+          "hm-2026122062d122-lu-r2b"
         ],
         "refused": {},
         "revisions": [
-          2,
-          3
+          3,
+          2
         ],
         "history_probe": "recall as of each revision's knowledge time",
         "current": [
-          "hm-202612192c4fd6-lu-r2b"
+          "hm-2026122062d122-lu-r2a"
         ]
       },
-      "seconds": 34.2
+      "seconds": 32.6
     },
     {
       "test_id": "IDEM-1",
@@ -80,7 +80,7 @@
         "same_handle": true,
         "copies": 1
       },
-      "seconds": 21.7
+      "seconds": 23.3
     },
     {
       "test_id": "IDEM-2",
@@ -92,7 +92,7 @@
         "first_present": true,
         "second_present": false
       },
-      "seconds": 29.8
+      "seconds": 23.7
     },
     {
       "test_id": "IDEM-3",
@@ -102,7 +102,7 @@
       "observations": {
         "copies": 1
       },
-      "seconds": 23.9
+      "seconds": 19.4
     },
     {
       "test_id": "IDEM-4",
@@ -112,7 +112,7 @@
       "observations": {
         "copies": 1
       },
-      "seconds": 30.6
+      "seconds": 28.9
     },
     {
       "test_id": "ATOM",
@@ -123,7 +123,7 @@
         "batch": "refused (invalid)",
         "valid_items_stored": 0
       },
-      "seconds": 30.5
+      "seconds": 27.7
     },
     {
       "test_id": "TT-K",
@@ -131,13 +131,13 @@
       "verdict": "prevented",
       "detail": "The past recall returned v1 and not v2.",
       "observations": {
-        "known_at_v1": 1797689302358,
-        "known_at_v2": 1797689324489,
-        "cut": 1797689313423,
+        "known_at_v1": 1797808029489,
+        "known_at_v2": 1797808047834,
+        "cut": 1797808038661,
         "past_has_v1": true,
         "past_has_v2": false
       },
-      "seconds": 50.1
+      "seconds": 36.9
     },
     {
       "test_id": "CUR",
@@ -148,7 +148,7 @@
         "current_has_v2": true,
         "current_has_v1": false
       },
-      "seconds": 50.1
+      "seconds": 36.9
     },
     {
       "test_id": "TT-E",
@@ -159,19 +159,19 @@
         "has_2020": true,
         "has_2024": false
       },
-      "seconds": 24.8
+      "seconds": 22.8
     },
     {
       "test_id": "SEM",
       "title": "An acknowledged memory is recallable by its meaning, not only its words",
       "verdict": "prevented",
-      "detail": "Found by a paraphrase sharing no content word with it, 6.6 s after the acknowledgement.",
+      "detail": "Found by a paraphrase sharing no content word with it, 2.2 s after the acknowledgement.",
       "observations": {
         "paraphrase": "When did the lift truck get a new power cell?",
         "recalls": 1,
-        "seconds_after_ack": 6.565
+        "seconds_after_ack": 2.202
       },
-      "seconds": 19.4
+      "seconds": 11.2
     },
     {
       "test_id": "ERASE-1",
@@ -188,7 +188,7 @@
         "semantic (after a pause)": false,
         "past (after a pause)": "refused (unavailable)"
       },
-      "seconds": 222.3
+      "seconds": 250.1
     },
     {
       "test_id": "ERASE-2",
@@ -198,7 +198,7 @@
       "observations": {
         "sibling_still_recalled": true
       },
-      "seconds": 222.3
+      "seconds": 250.1
     },
     {
       "test_id": "ERASE-3",
@@ -209,7 +209,7 @@
         "write": "not confirmed (unconfirmed)",
         "stored": false
       },
-      "seconds": 222.3
+      "seconds": 250.1
     },
     {
       "test_id": "ENT-1",
@@ -220,21 +220,21 @@
         "same_ids_on_replay": true,
         "other_body_same_key": "refused (key_conflict)"
       },
-      "seconds": 138.9
+      "seconds": 143.3
     },
     {
       "test_id": "ENT-2",
       "title": "Paging through memories while others are created skips and repeats none",
       "verdict": "prevented",
-      "detail": "17 pages, every memory listed once while 4 were created in between.",
+      "detail": "19 pages, every memory listed once while 4 were created in between.",
       "observations": {
-        "pages": 17,
-        "listed": 49,
+        "pages": 19,
+        "listed": 56,
         "created_while_paging": 4,
         "missing": 0,
         "repeated": 0
       },
-      "seconds": 138.9
+      "seconds": 143.3
     },
     {
       "test_id": "STR-1",
@@ -247,7 +247,7 @@
         "head_after_refusals": 1,
         "next_in_order": "accepted"
       },
-      "seconds": 23.0
+      "seconds": 23.4
     },
     {
       "test_id": "STR-2",
@@ -260,7 +260,7 @@
         "head": 1,
         "read_back_matches": true
       },
-      "seconds": 23.0
+      "seconds": 23.4
     },
     {
       "test_id": "STR-3",
@@ -275,7 +275,7 @@
         "head": 2,
         "stored_is_winner": true
       },
-      "seconds": 23.0
+      "seconds": 23.4
     },
     {
       "test_id": "TURN-1",
@@ -300,7 +300,7 @@
           ]
         }
       },
-      "seconds": 99.3
+      "seconds": 107.2
     },
     {
       "test_id": "TURN-2",
@@ -322,7 +322,7 @@
           "done"
         ]
       },
-      "seconds": 99.3
+      "seconds": 107.2
     },
     {
       "test_id": "TURN-3",
@@ -333,7 +333,7 @@
         "other_message": "refused (key_conflict)",
         "other_stored": false
       },
-      "seconds": 99.3
+      "seconds": 107.2
     },
     {
       "test_id": "TURN-4",
@@ -356,7 +356,68 @@
         "copies_of_a_complete_turn": 1,
         "in_progress_refusals_waited_out": 0
       },
-      "seconds": 99.3
+      "seconds": 107.2
+    },
+    {
+      "test_id": "PAR-1",
+      "title": "Parallel recalls on a settled memory all return the full evidence",
+      "verdict": "prevented",
+      "detail": "10 recalls fired at once all returned the 12 items: 11.1 s for all of them, 4.4 s for one alone.",
+      "observations": {
+        "parallel_recalls": 10,
+        "answered": 10,
+        "refused": [],
+        "incomplete": [],
+        "one_alone_s": 4.36,
+        "all_at_once_s": 11.11,
+        "fastest_s": 7.45,
+        "median_s": 9.84,
+        "slowest_s": 11.1
+      },
+      "seconds": 66.5
+    },
+    {
+      "test_id": "PAR-2",
+      "title": "Recalls running during parallel writes never miss an acknowledged write",
+      "verdict": "prevented",
+      "detail": "20 recalls ran alongside 16 acknowledged writes: none missed a write acknowledged before it started, none lost an item it had shown.",
+      "observations": {
+        "writers": 4,
+        "readers": 6,
+        "acknowledged": 16,
+        "recalls": 20,
+        "refusals": [],
+        "refused_count": 0,
+        "missed_after_ack": 0,
+        "worst_lag_after_ack_s": 0.0,
+        "shown_then_missing": 0,
+        "fastest_s": 4.21,
+        "median_s": 7.35,
+        "slowest_s": 58.91
+      },
+      "seconds": 78.2
+    },
+    {
+      "test_id": "PAR-3",
+      "title": "Different kinds of reads fired at once answer as they do alone",
+      "verdict": "prevented",
+      "detail": "6 kinds of reads (current, by meaning, as of a past event time, as of a past knowledge time, stream head, stream segment) fired at once gave the same answers as alone: 8.0 s together against 21.4 s one after another.",
+      "observations": {
+        "reads": [
+          "current",
+          "by meaning",
+          "as of a past event time",
+          "as of a past knowledge time",
+          "stream head",
+          "stream segment"
+        ],
+        "left_out_unstable_alone": [],
+        "differed_when_together": {},
+        "refused_when_together": [],
+        "one_after_another_s": 21.38,
+        "all_at_once_s": 8.01
+      },
+      "seconds": 211.4
     }
   ]
 }

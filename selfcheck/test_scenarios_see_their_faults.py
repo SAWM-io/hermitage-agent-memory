@@ -23,7 +23,7 @@ def verdicts(memory) -> dict[str, str]:
 
 def test_reference_engine_prevents_every_anomaly():
     got = verdicts(ReferenceMemory())
-    assert len(got) == 25
+    assert len(got) == 28
     assert set(got.values()) == {"prevented"}, got
 
 

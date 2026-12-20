@@ -60,6 +60,7 @@ class Context:
     pause: float = 2.0          # gap that separates two knowledge times
     concurrency: int = 8        # writers in the concurrent scenarios
     items_per_writer: int = 5
+    parallel_readers: int = 10  # recalls fired at once in the parallel-read scenarios
     scopes: list[str] = field(default_factory=list)
 
     def marker(self, test_id: str, n: int | str) -> str:
@@ -1027,11 +1028,238 @@ def _squash(events: list[str]) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Parallel reads
+# ---------------------------------------------------------------------------
+
+def _timed(fn: Callable[[], object]) -> tuple[object, float, str | None]:
+    """Value, seconds taken, and the refusal code if the engine refused."""
+    start = time.monotonic()
+    try:
+        return fn(), time.monotonic() - start, None
+    except (Rejected, EngineError) as exc:
+        return None, time.monotonic() - start, exc.code
+
+
+def _spread(seconds: list[float]) -> dict:
+    ordered = sorted(seconds)
+    if not ordered:
+        return {}
+    return {"fastest_s": round(ordered[0], 2), "median_s": round(ordered[len(ordered) // 2], 2),
+            "slowest_s": round(ordered[-1], 2)}
+
+
+def parallel_recalls(ctx: Context) -> Result:
+    """PAR-1: identical recalls fired at the same instant on a settled memory
+    all return the full evidence: none degrades silently under parallel load."""
+    tid, title = "PAR-1", "Parallel recalls on a settled memory all return the full evidence"
+    scope = ctx.scope("par1")
+    marks = [ctx.marker(tid, n) for n in range(12)]
+    ctx.write_durable(scope, [Item(m, f"Fleet log {m}: truck {n} passed its brake inspection "
+                                      f"at depot 2.") for n, m in enumerate(marks)],
+                      op_key=ctx.op_key(tid))
+    query = "truck brake inspection at depot 2"
+    full = lambda t: all(count_marker(t, m) for m in marks)          # noqa: E731
+    texts, waited, _ = ctx.recall_until(scope, query, full)
+    if not full(texts):
+        return Result(tid, title, ERROR, "The memory never settled with all 12 items.",
+                      {"seconds_waited": round(waited, 1)})
+    _, alone, _ = _timed(lambda: ctx.memory.recall(scope, query, limit=100))
+    readers = ctx.parallel_readers
+    began = time.monotonic()
+    outcomes = _parallel([(lambda: _timed(lambda: ctx.memory.recall(scope, query, limit=100)))
+                          for _ in range(readers)])
+    wall = time.monotonic() - began
+    answered = [o for o in outcomes if not isinstance(o, Exception) and o[2] is None]
+    refused = [repr(o) if isinstance(o, Exception) else o[2] for o in outcomes
+               if isinstance(o, Exception) or o[2] is not None]
+    short = [sum(1 for m in marks if count_marker(o[0], m)) for o in answered if not full(o[0])]
+    obs = {"parallel_recalls": readers, "answered": len(answered), "refused": refused,
+           "incomplete": short, "one_alone_s": round(alone, 2), "all_at_once_s": round(wall, 2),
+           **_spread([o[1] for o in answered])}
+    if not answered:
+        return Result(tid, title, ERROR, "Every parallel recall was refused.", obs)
+    if short:
+        return Result(tid, title, ANOMALY,
+                      f"{len(short)} of {len(answered)} parallel recalls came back incomplete, "
+                      f"without an error ({min(short)} of 12 items at worst).", obs)
+    note = f" {len(refused)} were refused, which is not counted as wrong." if refused else ""
+    return Result(tid, title, PREVENTED,
+                  f"{len(answered)} recalls fired at once all returned the 12 items: "
+                  f"{wall:.1f} s for all of them, {alone:.1f} s for one alone.{note}", obs)
+
+
+def reads_during_writes(ctx: Context) -> Result:
+    """PAR-2: recalls running in parallel with writes never miss a write that
+    was acknowledged before they started, and never lose an item they showed."""
+    tid, title = "PAR-2", "Recalls running during parallel writes never miss an acknowledged write"
+    scope = ctx.scope("par2")
+    writers, per, readers = 4, 4, max(2, ctx.parallel_readers // 2 + 1)
+    query = "crate scanned at gate 7"
+    marks = {(w, i): ctx.marker(tid, f"w{w}i{i}") for w in range(writers) for i in range(per)}
+    every = list(marks.values())
+    lock, finished = threading.Lock(), threading.Event()
+    acked: dict[str, float] = {}
+    trace: list[tuple[float, float, frozenset]] = []
+    refusals: list[str] = []
+
+    def writer(w: int) -> None:
+        for i in range(per):
+            mark = marks[(w, i)]
+            try:
+                ctx.write_durable(scope, [Item(mark, f"Gate log {mark}: crate {w}-{i} scanned "
+                                                     f"at gate 7.")], op_key=ctx.op_key(tid, w, i))
+                with lock:
+                    acked[mark] = time.monotonic()
+            except (Rejected, EngineError) as exc:
+                with lock:
+                    refusals.append(f"write {exc.code}")
+
+    def reader() -> None:
+        while True:
+            last = finished.is_set()
+            start = time.monotonic()
+            try:
+                texts = ctx.memory.recall(scope, query, limit=100)
+                seen = frozenset(m for m in every if count_marker(texts, m))
+                with lock:
+                    trace.append((start, time.monotonic(), seen))
+            except (Rejected, EngineError) as exc:
+                with lock:
+                    refusals.append(f"recall {exc.code}")
+            if last:
+                return
+            time.sleep(ctx.poll / 4)
+
+    threads = [threading.Thread(target=reader) for _ in range(readers)]
+    for thread in threads:
+        thread.start()
+    _parallel([(lambda w=w: writer(w)) for w in range(writers)])
+    finished.set()
+    for thread in threads:
+        thread.join()
+
+    # A recall that started after a write was acknowledged must contain it.
+    stale = [round(start - at, 2) for start, _, seen in trace
+             for mark, at in acked.items() if at < start and mark not in seen]
+    # An item a recall has shown must be in every recall that starts afterwards.
+    lost = sum(len(seen1 - seen2) for _, end1, seen1 in trace
+               for start2, _, seen2 in trace if start2 > end1)
+    obs = {"writers": writers, "readers": readers, "acknowledged": len(acked),
+           "recalls": len(trace), "refusals": sorted(set(refusals)), "refused_count": len(refusals),
+           "missed_after_ack": len(stale), "worst_lag_after_ack_s": max(stale, default=0.0),
+           "shown_then_missing": lost, **_spread([end - start for start, end, _ in trace])}
+    if not acked or not trace:
+        return Result(tid, title, ERROR, "No write was acknowledged or no recall answered.", obs)
+    if stale:
+        return Result(tid, title, ANOMALY,
+                      f"{len(stale)} times a recall missed a write acknowledged before it "
+                      f"started (up to {max(stale):.1f} s after the acknowledgement).", obs)
+    if lost:
+        return Result(tid, title, ANOMALY,
+                      f"{lost} times an item shown by a recall was missing from a later one.", obs)
+    return Result(tid, title, PREVENTED,
+                  f"{len(trace)} recalls ran alongside {len(acked)} acknowledged writes: none "
+                  f"missed a write acknowledged before it started, none lost an item it had "
+                  f"shown.", obs)
+
+
+def parallel_capabilities(ctx: Context) -> Result:
+    """PAR-3: different kinds of reads (current, by meaning, as of a past
+    event time or knowledge time, stream reads), fired at the same instant,
+    answer exactly as each does alone."""
+    tid, title = "PAR-3", "Different kinds of reads fired at once answer as they do alone"
+    mem = ctx.memory
+    scope = ctx.scope("par3")
+    early, late, plain = ctx.marker(tid, 2020), ctx.marker(tid, 2024), ctx.marker(tid, "plain")
+    ctx.write_durable(scope, [
+        Item(early, f"Site record {early}: the depot ran on diesel generators.",
+             occurred_at=_iso(2020, 3, 1)),
+        Item(late, f"Site record {late}: the depot switched to solar panels.",
+             occurred_at=_iso(2024, 3, 1)),
+        Item(plain, f"Maintenance log {plain}: the forklift battery was replaced on Monday."),
+    ], op_key=ctx.op_key(tid))
+    every = [early, late, plain]
+    query = "depot site record and maintenance log"
+    caps = mem.capabilities
+    cut_ms = None
+    if REVISIONS in caps and KNOWLEDGE_TIME_TRAVEL in caps:
+        key = f"depot.power.{ctx.run_id}"
+        v1, v2 = ctx.marker(tid, "v1"), ctx.marker(tid, "v2")
+        first = mem.assert_claim(scope, key, f"Power note {v1}: the depot runs on diesel.",
+                                 revision=False, op_key=ctx.op_key(tid, "v1"))
+        ctx.recall_until(scope, query, lambda t: count_marker(t, v1) > 0)
+        time.sleep(ctx.pause)
+        second = mem.assert_claim(scope, key, f"Power note {v2}: the depot runs on solar.",
+                                  revision=True, op_key=ctx.op_key(tid, "v2"))
+        every += [v1, v2]
+        if first.known_at_ms and second.known_at_ms:
+            cut_ms = (first.known_at_ms + second.known_at_ms) // 2
+    ctx.recall_until(scope, query, lambda t: all(count_marker(t, m) for m in every))
+
+    def marks_in(texts):
+        return frozenset(m for m in every if count_marker(texts, m))
+
+    reads: dict[str, Callable[[], object]] = {
+        "current": lambda: marks_in(mem.recall(scope, query, limit=100))}
+    if SEMANTIC_RECALL in caps:
+        reads["by meaning"] = lambda: marks_in(
+            mem.recall(scope, "When did the lift truck get a new power cell?", limit=100))
+    if EVENT_TIME_TRAVEL in caps:
+        reads["as of a past event time"] = lambda: marks_in(
+            mem.recall(scope, query, limit=100, as_of_event_ms=_ms(2022)))
+    if cut_ms is not None:
+        reads["as of a past knowledge time"] = lambda: marks_in(
+            mem.recall(scope, query, limit=100, as_of_knowledge_ms=cut_ms))
+    if STREAMS in caps:
+        stream = ctx.marker(tid, "stream")
+        now = time.time_ns() // 1_000_000
+        for n in (1, 2):
+            mem.append_segment(scope, stream, n, mem.segment_payload(n), captured_ms=now + n)
+        reads["stream head"] = lambda: mem.stream_head(scope, stream)
+        reads["stream segment"] = lambda: _digest(mem.read_segment(scope, stream, 1))
+
+    # Each read alone, twice: a read that is not stable on its own is left out.
+    names = list(reads)
+    alone = [{name: _timed(reads[name]) for name in names} for _ in range(2)]
+    stable = [n for n in names if alone[0][n][2] is None and alone[1][n][2] is None
+              and alone[0][n][0] == alone[1][n][0]]
+    baseline = {n: alone[0][n][0] for n in stable}
+    sequential = sum(alone[0][n][1] for n in stable)
+    differ, refused, walls = {}, [], []
+    for _ in range(2):
+        began = time.monotonic()
+        outcomes = _parallel([(lambda n=n: _timed(reads[n])) for n in stable])
+        walls.append(time.monotonic() - began)
+        for name, outcome in zip(stable, outcomes):
+            if isinstance(outcome, Exception) or outcome[2] is not None:
+                refused.append(name)
+            elif outcome[0] != baseline[name]:
+                differ.setdefault(name, 0)
+                differ[name] += 1
+    obs = {"reads": stable, "left_out_unstable_alone": [n for n in names if n not in stable],
+           "differed_when_together": differ, "refused_when_together": sorted(set(refused)),
+           "one_after_another_s": round(sequential, 2),
+           "all_at_once_s": round(sum(walls) / len(walls), 2)}
+    if len(stable) < 2:
+        return Result(tid, title, ERROR, "Fewer than two kinds of reads were stable alone.", obs)
+    if differ:
+        return Result(tid, title, ANOMALY,
+                      "Fired together, these reads answered differently than alone: "
+                      + ", ".join(differ) + ".", obs)
+    note = (f" Refused when together: {', '.join(sorted(set(refused)))}." if refused else "")
+    return Result(tid, title, PREVENTED,
+                  f"{len(stable)} kinds of reads ({', '.join(stable)}) fired at once gave the "
+                  f"same answers as alone: {obs['all_at_once_s']:.1f} s together against "
+                  f"{sequential:.1f} s one after another.{note}", obs)
+
+
 SCENARIOS: list[Callable[[Context], Result | tuple[Result, ...]]] = [
     read_your_writes, scope_isolation, concurrent_writes, lost_update,
     replay_same_key, reused_key_other_body, interrupted_write, replay_without_key,
     batch_atomicity, knowledge_time_travel, event_time_travel,
     semantic_recall, erasure, scopes, streams, turns,
+    parallel_recalls, reads_during_writes, parallel_capabilities,
 ]
 
 
@@ -1046,6 +1274,8 @@ SCENARIO_IDS = {
     "semantic_recall": ("SEM",), "erasure": ("ERASE-1", "ERASE-2", "ERASE-3"),
     "scopes": ("ENT-1", "ENT-2"), "streams": ("STR-1", "STR-2", "STR-3"),
     "turns": ("TURN-1", "TURN-2", "TURN-3", "TURN-4"),
+    "parallel_recalls": ("PAR-1",), "reads_during_writes": ("PAR-2",),
+    "parallel_capabilities": ("PAR-3",),
 }
 
 

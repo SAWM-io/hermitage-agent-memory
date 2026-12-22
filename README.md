@@ -17,7 +17,7 @@ suite checks whether what it recalls can be trusted.
 
 ## The tests
 
-28 tests, grouped by what an agent relies on.
+30 tests, grouped by what an agent relies on.
 
 | Test | Guarantee checked | Anomaly when it fails |
 |---|---|---|
@@ -42,7 +42,9 @@ suite checks whether what it recalls can be trusted.
 | **Erasure** | | |
 | ERASE-1 | Erased memory is gone from current, semantic and past recalls | Resurrected memory |
 | ERASE-2 | Erasing one agent's memory leaves its sibling intact | Over-erasure |
-| ERASE-3 | A write to an erased memory is cleanly refused or cleanly kept | Refused yet stored, or acknowledged yet lost |
+| ERASE-3 | A write to an erased memory is refused and never stored | Late write let in, or refused yet stored |
+| ERASE-4 | Erasure also removes facts and stream segments: none can be read back | Side data surviving erasure |
+| ERASE-5 | After erasure, facts, turns and segments are refused, never stored | Side doors left open |
 | **Scopes** | | |
 | ENT-1 | A replayed batch of new agent memories creates each one once | Duplicate scopes |
 | ENT-2 | Paging through memories while others are created skips and repeats none | Skipped or repeated scope |
@@ -83,11 +85,13 @@ the first recall.
 
 A test that cannot see the fault it was written for proves nothing. The
 `selfcheck/` folder runs every scenario against an in-process reference
-engine that keeps all guarantees (28 × prevented). It then runs them against
-25 broken variants, each with one deliberate fault. Among them:
+engine that keeps all guarantees (30 × prevented). It then runs them against
+29 broken variants, each with one deliberate fault. Among them:
 - stale reads, leaky scopes and racy writes;
 - partial writes under load, and duplicates on replay;
 - recall by words only, and erasure kept in history or spread to siblings;
+- erasure that spares facts or stream segments, or still lets writes, facts,
+  turns or segments in;
 - streams that accept gaps or overwrite segments;
 - turns that report completion before committing, or lose a turn when the
   client drops;
@@ -113,38 +117,43 @@ python -m venv .venv && .venv/bin/pip install httpx websockets pytest
 | IDEM-1, IDEM-2, IDEM-3, IDEM-4, ATOM | prevented × 5 |
 | TT-K, CUR, TT-E | prevented × 3 |
 | SEM | prevented |
-| ERASE-1, ERASE-2, ERASE-3 | prevented × 3 |
+| ERASE-1 to ERASE-5 | prevented × 5 |
 | ENT-1, ENT-2 | prevented × 2 |
 | STR-1, STR-2, STR-3 | prevented × 3 |
 | TURN-1, TURN-2, TURN-3, TURN-4 | prevented × 4 |
 | PAR-1, PAR-2, PAR-3 | prevented × 3 |
 
-Basira, run `2026122062d122` (20 December 2026, 28 tests in one run, 1,457 s,
-485 HTTP calls, 27 transient refusals replayed under the same key):
+Basira, run `20261222cfbc74` (22 December 2026, 30 tests in one run, 1,662 s,
+521 HTTP calls, 32 transient refusals replayed under the same key; agent turns
+over SSE only in this run):
 
-- **Visibility**: a durable write was recalled by the first recall, 5.2 s
+- **Visibility**: a durable write was recalled by the first recall, 3.3 s
   after its acknowledgement.
 - **Concurrent writes**: 8 agents wrote 5 memories each at once. All 40 were
   acknowledged and each was recalled exactly once.
 - **Concurrent revisions**: both revisions of the same fact were numbered
   apart, and each is returned by a recall as of the time it was known.
 - **Replays**: replayed writes, scope batches and agent turns were stored
-  once, also when a turn was replayed over the other transport. Keys reused
-  with another body were refused.
+  once. Keys reused with another body were refused.
 - **Atomicity**: a batch with one invalid item was refused whole.
 - **Time**: recall as of a past knowledge time or event time returned what was
   known, or true, at that time.
 - **Recall by meaning**: a paraphrase with no shared content word found the
-  memory 2.2 s after its acknowledgement.
-- **Erasure**: no current or semantic recall returned erased memory. A recall
-  as of a time before the erasure was refused. The sibling memory was intact.
+  memory 7.3 s after its acknowledgement.
+- **Erasure**: no current or semantic recall returned erased memory, and a
+  recall as of a time before the erasure was refused. The sibling memory was
+  intact. The erased fact and stream segment could not be read back. After the
+  erasure, a new write was not confirmed, a fact and a segment were refused,
+  and an agent turn was stopped mid-stream before committing: nothing was
+  stored.
 - **Streams**: gaps and backward clocks were refused. Segments read back byte
   for byte. Of two racing writers, one won and the other was refused.
 - **Parallel reads**: ten recalls fired at once all returned the full
-  evidence, in 11.1 s for all ten against 4.4 s for one alone. Twenty recalls
-  running alongside 16 parallel writes never missed an acknowledged write and
-  never lost an item they had shown. Six kinds of reads fired together gave
-  the same answers as alone, in 8.0 s against 21.4 s one after another.
+  evidence, in 18.0 s for all ten against 7.8 s for one alone. Twenty-six
+  recalls running alongside 16 parallel writes never missed an acknowledged
+  write and never lost an item they had shown (median 9.3 s). Six kinds of
+  reads fired together gave the same answers as alone, in 5.6 s against
+  20.1 s one after another.
 
 The raw result, with what each test observed, is in [`results/`](results/).
 Refusals are reported by what they mean for a client (`key_conflict`,

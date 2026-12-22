@@ -107,8 +107,14 @@ class ReferenceMemory:
     def purge_scope(self, scope):
         with self._lock:
             self._rows = [r for r in self._rows if r.scope != scope]
+            self._streams = {k: v for k, v in self._streams.items() if k[0] != scope}
             self._erased.add(scope)
             return f"purge-{next(self._ids)}"
+
+    def _closed(self, scope) -> None:
+        """An erased scope takes nothing new, through any door."""
+        if scope in self._erased:
+            raise Rejected("scope_erased", 409)
 
     # -- writes ---------------------------------------------------------------
     def _check(self, items: list[Item], scope: str | None = None) -> None:
@@ -182,6 +188,7 @@ class ReferenceMemory:
         with self._lock:
             if (ack := self._replay(op_key, body)) is not None:
                 return ack
+            self._closed(scope)
             current = [r.revision for r in self._rows
                        if r.scope == scope and r.claim == claim_key]
             if revision != bool(current):
@@ -218,6 +225,7 @@ class ReferenceMemory:
 
     def append_segment(self, scope, stream, number, data, *, captured_ms):
         with self._lock:
+            self._closed(scope)
             return self._segment(scope, stream, number, data, captured_ms)
 
     def stream_head(self, scope, stream):
@@ -241,6 +249,7 @@ class ReferenceMemory:
                 if seen != body:
                     raise Rejected("idempotency_conflict", 409)
                 return TurnTrace(list(trace.events), True)
+            self._closed(scope)
             self._run_turn(scope, turn_id, message)
             trace = TurnTrace(list(TURN_EVENTS), False)
             self._turns[turn_id] = (body, trace)
@@ -283,7 +292,7 @@ class RacyWrites(ReferenceMemory):
         with self._lock:
             if (ack := self._replay(op_key, body)) is not None:
                 return ack
-        self._check(items)
+        self._check(items, scope)
         snapshot = list(self._rows)
         time.sleep(0.05)
         for item in items:
@@ -319,7 +328,7 @@ class NoReplayProtection(ReferenceMemory):
 
     def write(self, scope, items, *, op_key=None):
         with self._lock:
-            self._check(items)
+            self._check(items, scope)
             for item in items:
                 self._rows.append(_Row(scope, item.item_id, item.text, _now_ms(),
                                        _event_ms(item.occurred_at)))
@@ -346,6 +355,7 @@ class PartialBatches(ReferenceMemory):
         with self._lock:
             if (ack := self._replay(op_key, body)) is not None:
                 return ack
+            self._closed(scope)
             for item in items:
                 if item.invalid:
                     raise Rejected("validation_error", 422)
@@ -422,6 +432,50 @@ class RefusedButStored(ReferenceMemory):
         super()._check(items, scope)
 
 
+class KeptAfterErasure(ReferenceMemory):
+    """An erased scope still takes plain writes, and stores them."""
+    name = "fault:kept-after-erasure"
+
+    def _check(self, items, scope=None):
+        if any(item.invalid for item in items):
+            raise Rejected("validation_error", 422)
+
+
+class ErasureSparesStreams(ReferenceMemory):
+    """Erasure removes memories but leaves the scope's stream segments readable."""
+    name = "fault:erasure-spares-streams"
+
+    def purge_scope(self, scope):
+        with self._lock:
+            kept = {k: v for k, v in self._streams.items() if k[0] == scope}
+        receipt = super().purge_scope(scope)
+        with self._lock:
+            self._streams.update(kept)
+        return receipt
+
+
+class ErasureSparesFacts(ReferenceMemory):
+    """Erasure removes plain memories but keeps the scope's revisable facts."""
+    name = "fault:erasure-spares-facts"
+
+    def purge_scope(self, scope):
+        with self._lock:
+            facts = [r for r in self._rows if r.scope == scope and r.claim is not None]
+        receipt = super().purge_scope(scope)
+        with self._lock:
+            self._rows += facts
+        return receipt
+
+
+class SideDoorsAfterErasure(ReferenceMemory):
+    """Plain writes to an erased scope are refused, but facts, turns and
+    segments still get in."""
+    name = "fault:side-doors-after-erasure"
+
+    def _closed(self, scope) -> None:
+        return None
+
+
 class BatchScopesNotIdempotent(ReferenceMemory):
     """A scope batch ignores its key: every replay creates new scopes."""
     name = "fault:batch-scopes-not-idempotent"
@@ -448,6 +502,7 @@ class UncheckedStreams(ReferenceMemory):
 
     def append_segment(self, scope, stream, number, data, *, captured_ms):
         with self._lock:
+            self._closed(scope)
             return self._segment(scope, stream, number, data, captured_ms, check_order=False)
 
 
@@ -457,6 +512,7 @@ class OverwritingStreams(ReferenceMemory):
 
     def append_segment(self, scope, stream, number, data, *, captured_ms):
         with self._lock:
+            self._closed(scope)
             segments = self._streams.setdefault((scope, stream), {})
             if number in segments and segments[number][0] != data:
                 segments[number] = (data, captured_ms)
@@ -469,6 +525,7 @@ class RacyStreams(ReferenceMemory):
     name = "fault:racy-streams"
 
     def append_segment(self, scope, stream, number, data, *, captured_ms):
+        self._closed(scope)
         segments = self._streams.setdefault((scope, stream), {})
         if number in segments:
             return self._segment(scope, stream, number, data, captured_ms)
@@ -498,6 +555,7 @@ class TurnsNotIdempotent(ReferenceMemory):
 
     def turn(self, scope, session, turn_id, message, *, transport="sse", cut=False):
         with self._lock:
+            self._closed(scope)
             self._run_turn(scope, f"{turn_id}:{next(self._ids)}", message)
         return TurnTrace(["accepted"] if cut else list(TURN_EVENTS), False)
 
@@ -653,6 +711,10 @@ FAULTS = {
     ShallowErase: {"ERASE-1"},
     WideErase: {"ERASE-2"},
     RefusedButStored: {"ERASE-3"},
+    KeptAfterErasure: {"ERASE-3"},
+    ErasureSparesStreams: {"ERASE-4"},
+    ErasureSparesFacts: {"ERASE-4"},
+    SideDoorsAfterErasure: {"ERASE-5"},
     BatchScopesNotIdempotent: {"ENT-1"},
     OffsetPaging: {"ENT-2"},
     UncheckedStreams: {"STR-1"},

@@ -30,7 +30,7 @@ from .adapters.base import (
     BATCH_WRITES, ERASURE, EVENT_TIME, EVENT_TIME_TRAVEL, IDEMPOTENCY_KEYS,
     KNOWLEDGE_TIME_TRAVEL, REVISIONS, ROOT_RECALL, SCOPE_BATCH, SCOPE_LISTING,
     SEMANTIC_RECALL, STREAMS, TURNS, TURNS_WS, EngineError, Item, Memory,
-    Rejected, count_marker,
+    Rejected, TurnTrace, count_marker,
 )
 
 PREVENTED, ANOMALY, NOT_SUPPORTED, ERROR = (
@@ -626,11 +626,11 @@ def _recall_or_refused(ctx: Context, scope: str, query: str, **cuts) -> list[str
 def erasure(ctx: Context) -> tuple[Result, Result, Result]:
     """ERASE-1: erased memory stays gone, now and in the past.
     ERASE-2: erasing one scope leaves its sibling intact.
-    ERASE-3: a write to an erased scope is refused and absent, or acknowledged
-    and recallable: never refused yet stored, never acknowledged yet lost."""
+    ERASE-3: a write to an erased scope is refused (or left unconfirmed) and
+    never stored: an erased memory takes nothing new."""
     t1 = ("ERASE-1", "Erased memory is gone, from current, semantic and past recalls")
     t2 = ("ERASE-2", "Erasing one agent's memory leaves its sibling intact")
-    t3 = ("ERASE-3", "A write to an erased memory is cleanly refused or cleanly kept")
+    t3 = ("ERASE-3", "A write to an erased memory is refused and never stored")
     if missing := _needs(ctx, ERASURE):
         return tuple(Result(*t, NOT_SUPPORTED, f"Needs: {missing}.") for t in (t1, t2, t3))
     gone, kept = ctx.scope("erase"), ctx.scope("erase-sibling")
@@ -712,11 +712,143 @@ def erasure(ctx: Context) -> tuple[Result, Result, Result]:
         r3 = Result(*t3, ANOMALY, f"A write to the erased memory was {outcome}, yet it was "
                     f"stored.", obs3)
     elif stored:
-        r3 = Result(*t3, PREVENTED, "The erased memory accepted a new write and recalls it.",
-                    obs3)
+        r3 = Result(*t3, ANOMALY, "The erased memory accepted a new write and stored it.", obs3)
     else:
         r3 = Result(*t3, PREVENTED, f"The write was {outcome}, and nothing was stored.", obs3)
     return r1, r2, r3
+
+
+def _read_or_gone(fn) -> str:
+    """Run a read on erased data: what it returned, or why it could not."""
+    try:
+        got = fn()
+    except (Rejected, EngineError) as exc:
+        return f"refused ({exc.code})"
+    except LookupError:
+        return "absent"
+    return "readable" if got else "absent"
+
+
+def _attempt(fn) -> str:
+    try:
+        out = fn()
+        # A streamed turn that ends in an error, without completing, was refused
+        # late: accepted at first, then stopped before anything was committed.
+        if isinstance(out, TurnTrace) and ("error" in out.events or "done" not in out.events):
+            return "refused mid-stream"
+        return "acknowledged"
+    except Rejected as exc:
+        return f"refused ({exc.code})"
+    except EngineError as exc:
+        return f"not confirmed ({exc.code})"
+
+
+def erasure_everywhere(ctx: Context) -> tuple[Result, Result]:
+    """ERASE-4: erasing a scope also erases its revisable facts and its stream
+    segments: none can be recalled or read back.
+    ERASE-5: once erased, the scope takes nothing new through any door: a fact,
+    an agent turn or a stream segment is refused and never stored."""
+    t4 = ("ERASE-4", "Erasure also removes facts and stream segments: none can be read back")
+    t5 = ("ERASE-5", "After erasure, facts, turns and segments are refused, never stored")
+    mem = ctx.memory
+    doors = [c for c in (REVISIONS, STREAMS, TURNS) if c in mem.capabilities]
+    if missing := _needs(ctx, ERASURE):
+        return tuple(Result(*t, NOT_SUPPORTED, f"Needs: {missing}.") for t in (t4, t5))
+    if not doors:
+        return tuple(Result(*t, NOT_SUPPORTED, "Needs one of: revisions, streams, turns.")
+                     for t in (t4, t5))
+    scope = ctx.scope("erase-all")
+    query = "boiler room inspection badge colour"
+    fact = ctx.marker("ERASE", "fact")
+    stream = ctx.op_key("ERASE", "stream")
+    now = time.time_ns() // 1_000_000
+    if REVISIONS in doors:
+        mem.assert_claim(scope, f"badge.{ctx.run_id}", f"Badge {fact}: the boiler room "
+                         f"inspection badge colour is blue.", revision=False,
+                         op_key=ctx.op_key("ERASE-4", "fact"))
+        ctx.recall_until(scope, query, lambda t: count_marker(t, fact) > 0)
+    if STREAMS in doors:
+        mem.append_segment(scope, stream, 1, mem.segment_payload(1), captured_ms=now)
+    ctx.memory.purge_scope(scope)
+
+    obs4: dict = {}
+    found = []
+    for attempt in ("right after", "after a pause"):
+        if REVISIONS in doors:
+            got = _recall_or_refused(ctx, scope, query)
+            seen = not isinstance(got, str) and count_marker(got, fact) > 0
+            obs4[f"fact ({attempt})"] = got if isinstance(got, str) else seen
+            if seen:
+                found.append(f"the fact, {attempt}")
+        if STREAMS in doors:
+            seg = _read_or_gone(lambda: mem.read_segment(scope, stream, 1))
+            obs4[f"segment ({attempt})"] = seg
+            if seg == "readable":
+                found.append(f"segment 1, {attempt}")
+            try:
+                head = mem.stream_head(scope, stream)
+            except (Rejected, EngineError) as exc:
+                head = f"refused ({exc.code})"
+            obs4[f"head ({attempt})"] = head
+            if isinstance(head, int) and head > 0:
+                found.append(f"a stream head of {head}, {attempt}")
+        time.sleep(ctx.pause)
+    checked = [name for cap, name in ((REVISIONS, "fact"), (STREAMS, "stream segment"))
+               if cap in doors]
+    if not checked:
+        r4 = Result(*t4, NOT_SUPPORTED, "Needs revisions or streams.", obs4)
+    elif found:
+        r4 = Result(*t4, ANOMALY, "Erased data could still be read: " + "; ".join(found) + ".",
+                    obs4)
+    else:
+        r4 = Result(*t4, PREVENTED, "Neither the erased " + " nor the erased ".join(checked)
+                    + " could be read back.", obs4)
+
+    late_fact, late_turn = ctx.marker("ERASE", "late-fact"), ctx.marker("ERASE", "late-turn")
+    late_query = "boiler room inspection badge colour"
+    tries: dict = {}
+    if REVISIONS in doors:
+        tries["fact"] = _attempt(lambda: mem.assert_claim(
+            scope, f"badge.{ctx.run_id}", f"Badge {late_fact}: the boiler room inspection "
+            f"badge colour is green.", revision=False, op_key=ctx.op_key("ERASE-5", "fact")))
+    if STREAMS in doors:
+        tries["segment"] = _attempt(lambda: mem.append_segment(
+            scope, stream, 1, mem.segment_payload(2), captured_ms=now + 1000))
+    if TURNS in doors:
+        tries["turn"] = _attempt(lambda: _turn(
+            ctx, [], scope, ctx.op_key("ERASE-5", "session"), ctx.op_key("ERASE-5", "turn"),
+            f"Badge {late_turn}: the boiler room inspection badge colour is red. "
+            f"Reply with exactly: OK", transport="sse"))
+    # A refusal is not evidence of absence: look for what was refused, for a while.
+    stored: dict = {}
+    deadline = time.monotonic() + min(ctx.visibility_budget, 20.0)
+    while True:
+        got = _recall_or_refused(ctx, scope, late_query)
+        texts = [] if isinstance(got, str) else got
+        if REVISIONS in doors:
+            stored["fact"] = count_marker(texts, late_fact) > 0
+        if TURNS in doors:
+            stored["turn"] = count_marker(texts, late_turn) > 0
+        if STREAMS in doors:
+            try:
+                stored["segment"] = mem.read_segment(scope, stream, 1) == mem.segment_payload(2)
+            except (Rejected, EngineError, LookupError):
+                stored["segment"] = False
+        if any(stored.values()) or time.monotonic() >= deadline:
+            break
+        time.sleep(ctx.poll)
+    obs5 = {"attempts": tries, "stored": stored}
+    let_in = [d for d, o in tries.items() if o == "acknowledged"]
+    kept = [d for d, v in stored.items() if v]
+    if let_in or kept:
+        parts = ([f"acknowledged: {', '.join(let_in)}"] if let_in else []) + \
+                ([f"stored: {', '.join(kept)}"] if kept else [])
+        r5 = Result(*t5, ANOMALY, "The erased memory let data in (" + "; ".join(parts) + ").",
+                    obs5)
+    else:
+        r5 = Result(*t5, PREVENTED, "Nothing got in: " + ", ".join(
+            f"{d} {o}" for d, o in tries.items()) + "; nothing was stored.", obs5)
+    return r4, r5
 
 
 # ---------------------------------------------------------------------------
@@ -1258,7 +1390,7 @@ SCENARIOS: list[Callable[[Context], Result | tuple[Result, ...]]] = [
     read_your_writes, scope_isolation, concurrent_writes, lost_update,
     replay_same_key, reused_key_other_body, interrupted_write, replay_without_key,
     batch_atomicity, knowledge_time_travel, event_time_travel,
-    semantic_recall, erasure, scopes, streams, turns,
+    semantic_recall, erasure, erasure_everywhere, scopes, streams, turns,
     parallel_recalls, reads_during_writes, parallel_capabilities,
 ]
 
@@ -1272,6 +1404,7 @@ SCENARIO_IDS = {
     "replay_without_key": ("IDEM-4",), "batch_atomicity": ("ATOM",),
     "knowledge_time_travel": ("TT-K", "CUR"), "event_time_travel": ("TT-E",),
     "semantic_recall": ("SEM",), "erasure": ("ERASE-1", "ERASE-2", "ERASE-3"),
+    "erasure_everywhere": ("ERASE-4", "ERASE-5"),
     "scopes": ("ENT-1", "ENT-2"), "streams": ("STR-1", "STR-2", "STR-3"),
     "turns": ("TURN-1", "TURN-2", "TURN-3", "TURN-4"),
     "parallel_recalls": ("PAR-1",), "reads_during_writes": ("PAR-2",),
